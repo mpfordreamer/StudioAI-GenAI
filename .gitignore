@@ -1,0 +1,13 @@
+# Python
+__pycache__/
+*.pyc
+
+# Jupyter Notebooks
+.ipynb_checkpoints/
+
+# Template Files (Excluded per user request)
+[Template]_Pipeline_submission_BFGAI_Nama_siswa.ipynb
+[Template]_Streamlit_submission_BFGAI_Nama_siswa.ipynb
+
+# Project Specific
+*.log

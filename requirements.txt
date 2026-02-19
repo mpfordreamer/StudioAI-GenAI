@@ -1,0 +1,20 @@
+# Core AI & Deep Learning
+torch
+diffusers
+transformers
+accelerate
+safetensors
+timm
+
+# Image Processing
+opencv-python
+Pillow
+numpy
+
+# Web Application & Deployment
+streamlit
+streamlit-drawable-canvas
+pyngrok
+
+# Utilities
+ipython
