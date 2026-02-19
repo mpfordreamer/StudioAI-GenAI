@@ -6,8 +6,9 @@ __pycache__/
 .ipynb_checkpoints/
 
 # Template Files (Excluded per user request)
-[Template]_Pipeline_submission_BFGAI_Nama_siswa.ipynb
-[Template]_Streamlit_submission_BFGAI_Nama_siswa.ipynb
+# Escaping brackets [ ] so git treats them as literal characters
+\[Template\]_Pipeline_submission_BFGAI_Nama_siswa.ipynb
+\[Template\]_Streamlit_submission_BFGAI_Nama_siswa.ipynb
 
 # Project Specific
 *.log
