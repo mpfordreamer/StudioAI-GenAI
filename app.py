@@ -14,7 +14,7 @@ def get_models():
     return logic.load_models_cached()
 
 try:
-    pipe_txt2img, pipe_inpaint = get_models()
+    pipe_txt2img, pipe_img2img = get_models()
 except Exception as e:
     st.error(f"Error loading models: {e}")
     st.stop()
@@ -93,7 +93,6 @@ with tab_edit:
 
             with c_tool:
                 st.write("**Draw Mask (White area will be edited):**")
-                # Use fixed canvas size of 512x512 for consistency
                 display_size = 512
                 canvas = st_canvas(
                     fill_color="rgba(255, 255, 255, 1.0)",
@@ -115,16 +114,20 @@ with tab_edit:
 
                 if st.button("⚡ Run Inpainting", type="primary"):
                     if canvas.image_data is not None:
-                        # Check if user actually drew something
                         has_drawing = np.any(canvas.image_data[:, :, 3] > 0)
                         if has_drawing:
                             with st.spinner("Inpainting... (this takes ~15 seconds)"):
                                 logic.flush_memory()
                                 mask = logic.create_mask_from_canvas(canvas.image_data)
-                                res = logic.run_inpainting(
-                                    pipe_inpaint, img, mask, prompt_edit, strength
+                                
+                                # Use the BULLETPROOF fallback composite method
+                                res = logic.run_inpainting_fallback(
+                                    pipe_img2img, img, mask, prompt_edit, strength
                                 )
+                                
+                                res = res.resize((w, h))
                                 st.session_state['current_image'] = res
+                                
                             st.success("Inpainting complete! The image has been updated.")
                             st.rerun()
                         else:
@@ -144,7 +147,10 @@ with tab_edit:
                     with st.spinner("Expanding Canvas..."):
                         logic.flush_memory()
                         canvas_img, mask = logic.prepare_outpainting(img)
-                        res = logic.run_inpainting(pipe_inpaint, canvas_img, mask, out_prompt, 1.0)
+                        res = logic.run_inpainting_fallback(
+                            pipe_img2img, canvas_img, mask, out_prompt, 1.0
+                        )
+                        res = res.resize((w + 256, h + 256))
                         st.session_state['current_image'] = res
                         st.success("Canvas Expanded!")
                         st.rerun()

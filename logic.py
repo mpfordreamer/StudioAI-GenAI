@@ -1,9 +1,9 @@
 import torch
 import gc
 import numpy as np
-from diffusers import StableDiffusionPipeline, StableDiffusionInpaintPipeline
+from diffusers import StableDiffusionPipeline, StableDiffusionImg2ImgPipeline
 from diffusers import EulerAncestralDiscreteScheduler, DPMSolverMultistepScheduler, DDIMScheduler
-from PIL import Image, ImageFilter, ImageDraw
+from PIL import Image, ImageDraw
 
 def load_models_cached():
     """Loads Stable Diffusion models to GPU."""
@@ -15,12 +15,12 @@ def load_models_cached():
         "runwayml/stable-diffusion-v1-5", torch_dtype=torch.float16
     ).to(device)
 
-    # Inpainting Pipeline (Using a stable v1.5 model fine-tuned for inpainting)
-    pipe_inpaint = StableDiffusionInpaintPipeline.from_pretrained(
-        "runwayml/stable-diffusion-inpainting", torch_dtype=torch.float16
+    # Img2Img Pipeline (Used as a bulletproof fallback for inpainting)
+    pipe_img2img = StableDiffusionImg2ImgPipeline.from_pretrained(
+        "runwayml/stable-diffusion-v1-5", torch_dtype=torch.float16
     ).to(device)
 
-    return pipe_txt2img, pipe_inpaint
+    return pipe_txt2img, pipe_img2img
 
 def flush_memory():
     """Clears CUDA memory to prevent OOM errors."""
@@ -56,37 +56,36 @@ def generate_image(pipe, prompt, neg_prompt, seed, steps, cfg, num_images=1, sch
     return result
 
 def create_mask_from_canvas(canvas_image_data):
-    """Creates a proper PIL mask from canvas RGBA data.
-    Uses np.where to create a brand-new writable array (no read-only issues).
-    White (255) = area to edit, Black (0) = area to keep.
-    """
+    """Creates a proper PIL mask from canvas RGBA data."""
     mask_array = np.where(canvas_image_data[:, :, 3] > 0, 255, 0).astype(np.uint8)
-    print(f"Mask stats: shape={mask_array.shape}, white_pixels={np.sum(mask_array == 255)}, black_pixels={np.sum(mask_array == 0)}")
     mask = Image.fromarray(mask_array, mode='L')
     return mask
 
-def run_inpainting(pipe, image, mask, prompt, strength=0.85):
-    """Runs inpainting on the provided image and mask.
-    image: PIL Image (RGB)
-    mask: PIL Image (L mode, white=edit, black=keep)
+def run_inpainting_fallback(pipe_img2img, original_image, mask_image, prompt, strength=0.85):
+    """
+    BULLETPROOF INPAINTING FALLBACK.
+    Instead of relying on the finicky InpaintPipeline, this uses Img2Img 
+    to generate a new variation, and then uses PIL.Image.composite to physically 
+    cut and paste the new generation into the original image using the mask.
     """
     target_size = (512, 512)
-    image_resized = image.convert("RGB").resize(target_size)
-    mask_resized = mask.convert("L").resize(target_size)
+    original_resized = original_image.convert("RGB").resize(target_size)
+    mask_resized = mask_image.convert("L").resize(target_size)
 
-    print(f"Running inpainting: prompt='{prompt}', strength={strength}")
-    print(f"Image size: {image_resized.size}, Mask size: {mask_resized.size}")
-
-    result = pipe(
+    # 1. Generate a brand new image variation based on the prompt + original image
+    print("Generating variation...")
+    generated_variation = pipe_img2img(
         prompt=prompt,
-        image=image_resized,
-        mask_image=mask_resized,
-        num_inference_steps=30,
-        strength=strength
+        image=original_resized,
+        strength=strength, # High strength = completely new image
+        num_inference_steps=30
     ).images[0]
 
-    print("Inpainting complete!")
-    return result
+    # 2. Hard composite: Paste the generated variation ONLY where the mask is white
+    print("Compositing mask...")
+    final_result = Image.composite(generated_variation, original_resized, mask_resized)
+    
+    return final_result
 
 def prepare_outpainting(image, expand_pixels=128):
     """Prepares an image for outpainting by expanding the canvas."""
