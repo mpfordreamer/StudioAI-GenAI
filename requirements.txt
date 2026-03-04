@@ -12,7 +12,7 @@ Pillow
 numpy
 
 # Web Application & Deployment
-streamlit
+streamlit==1.31.0
 streamlit-drawable-canvas
 pyngrok
 

@@ -1,0 +1,104 @@
+import torch
+import gc
+import numpy as np
+from diffusers import StableDiffusionPipeline, StableDiffusionInpaintPipeline
+from diffusers import EulerAncestralDiscreteScheduler, DPMSolverMultistepScheduler, DDIMScheduler
+from PIL import Image, ImageFilter, ImageDraw
+
+def load_models_cached():
+    """Loads Stable Diffusion models to GPU."""
+    device = "cuda" if torch.cuda.is_available() else "cpu"
+    print(f"Loading models to {device}...")
+
+    # Text to Image Pipeline
+    pipe_txt2img = StableDiffusionPipeline.from_pretrained(
+        "runwayml/stable-diffusion-v1-5", torch_dtype=torch.float16
+    ).to(device)
+
+    # Inpainting Pipeline (Using a stable v1.5 model fine-tuned for inpainting)
+    pipe_inpaint = StableDiffusionInpaintPipeline.from_pretrained(
+        "runwayml/stable-diffusion-inpainting", torch_dtype=torch.float16
+    ).to(device)
+
+    return pipe_txt2img, pipe_inpaint
+
+def flush_memory():
+    """Clears CUDA memory to prevent OOM errors."""
+    gc.collect()
+    if torch.cuda.is_available():
+        torch.cuda.empty_cache()
+    print("Memory flushed")
+
+def set_scheduler(pipe, scheduler_name):
+    """Swaps the scheduler of the pipeline."""
+    if scheduler_name == "Euler A":
+        pipe.scheduler = EulerAncestralDiscreteScheduler.from_config(pipe.scheduler.config)
+    elif scheduler_name == "DPM++":
+        pipe.scheduler = DPMSolverMultistepScheduler.from_config(pipe.scheduler.config)
+    elif scheduler_name == "DDIM":
+        pipe.scheduler = DDIMScheduler.from_config(pipe.scheduler.config)
+    return pipe
+
+def generate_image(pipe, prompt, neg_prompt, seed, steps, cfg, num_images=1, scheduler_name="Euler A"):
+    """Generates images from text."""
+    device = "cuda" if torch.cuda.is_available() else "cpu"
+    generator = torch.Generator(device).manual_seed(int(seed))
+    pipe = set_scheduler(pipe, scheduler_name)
+
+    result = pipe(
+        prompt=[prompt] * num_images,
+        negative_prompt=[neg_prompt] * num_images,
+        guidance_scale=cfg,
+        num_inference_steps=steps,
+        generator=generator
+    ).images
+
+    return result
+
+def create_mask_from_canvas(canvas_image_data):
+    """Creates a proper PIL mask from canvas RGBA data.
+    Uses np.where to create a brand-new writable array (no read-only issues).
+    White (255) = area to edit, Black (0) = area to keep.
+    """
+    mask_array = np.where(canvas_image_data[:, :, 3] > 0, 255, 0).astype(np.uint8)
+    print(f"Mask stats: shape={mask_array.shape}, white_pixels={np.sum(mask_array == 255)}, black_pixels={np.sum(mask_array == 0)}")
+    mask = Image.fromarray(mask_array, mode='L')
+    return mask
+
+def run_inpainting(pipe, image, mask, prompt, strength=0.85):
+    """Runs inpainting on the provided image and mask.
+    image: PIL Image (RGB)
+    mask: PIL Image (L mode, white=edit, black=keep)
+    """
+    target_size = (512, 512)
+    image_resized = image.convert("RGB").resize(target_size)
+    mask_resized = mask.convert("L").resize(target_size)
+
+    print(f"Running inpainting: prompt='{prompt}', strength={strength}")
+    print(f"Image size: {image_resized.size}, Mask size: {mask_resized.size}")
+
+    result = pipe(
+        prompt=prompt,
+        image=image_resized,
+        mask_image=mask_resized,
+        num_inference_steps=30,
+        strength=strength
+    ).images[0]
+
+    print("Inpainting complete!")
+    return result
+
+def prepare_outpainting(image, expand_pixels=128):
+    """Prepares an image for outpainting by expanding the canvas."""
+    w, h = image.size
+    new_w = w + 2 * expand_pixels
+    new_h = h + 2 * expand_pixels
+
+    new_image = Image.new("RGB", (new_w, new_h), (255, 255, 255))
+    new_image.paste(image, (expand_pixels, expand_pixels))
+
+    mask = Image.new("L", (new_w, new_h), 255)
+    draw = ImageDraw.Draw(mask)
+    draw.rectangle([expand_pixels, expand_pixels, expand_pixels + w, expand_pixels + h], fill=0)
+
+    return new_image, mask
